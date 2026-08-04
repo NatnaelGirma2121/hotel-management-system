@@ -1,0 +1,370 @@
+// ============================================================================
+// Hotel Management System — Prisma Schema
+// Module 3 of the build plan. PostgreSQL. Run `npx prisma migrate dev` to apply.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------------------------------------------------------
+// ENUMS
+// ----------------------------------------------------------------------------
+
+enum Role {
+  GUEST
+  RECEPTIONIST
+  MANAGER
+  ADMIN
+}
+
+enum RoomStatus {
+  AVAILABLE
+  RESERVED
+  OCCUPIED
+  CLEANING
+  MAINTENANCE
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  NO_SHOW
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentProvider {
+  STRIPE
+  CHAPA
+  TELEBIRR
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMATION
+  BOOKING_CANCELLATION
+  PAYMENT_RECEIPT
+  PASSWORD_RESET
+  SYSTEM
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  TERMINATED
+}
+
+// ----------------------------------------------------------------------------
+// USERS & AUTH
+// ----------------------------------------------------------------------------
+
+model User {
+  id                String   @id @default(uuid())
+  firstName         String
+  lastName          String
+  email             String   @unique
+  passwordHash      String
+  phone             String?
+  role              Role     @default(GUEST)
+  isEmailVerified   Boolean  @default(false)
+  emailVerifyToken  String?
+  resetToken        String?
+  resetTokenExpires DateTime?
+  refreshToken      String?  // hashed; rotate on use
+  avatarUrl         String?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  bookings          Booking[]
+  reviews           Review[]
+  wishlist          Wishlist[]
+  notifications     Notification[]
+  employee          Employee?
+  auditLogs         AuditLog[]
+
+  @@index([email])
+  @@index([role])
+}
+
+// Extra employment-specific data for staff (Receptionist/Manager/Admin).
+// Kept separate from User so guest accounts stay lightweight.
+model Employee {
+  id           String           @id @default(uuid())
+  userId       String           @unique
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hotelId      String?
+  hotel        Hotel?           @relation(fields: [hotelId], references: [id], onDelete: SetNull)
+  jobTitle     String
+  department   String?
+  hireDate     DateTime
+  salary       Decimal?         @db.Decimal(10, 2)
+  status       EmploymentStatus @default(ACTIVE)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([hotelId])
+}
+
+// ----------------------------------------------------------------------------
+// HOTELS & ROOMS
+// ----------------------------------------------------------------------------
+
+model Hotel {
+  id           String   @id @default(uuid())
+  name         String
+  slug         String   @unique
+  description  String
+  city         String
+  country      String
+  address      String
+  latitude     Decimal? @db.Decimal(9, 6)
+  longitude    Decimal? @db.Decimal(9, 6)
+  starRating   Int      @default(0) // 0-5
+  isPublished  Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  rooms        Room[]
+  images       HotelImage[]
+  amenities    HotelAmenity[]
+  employees    Employee[]
+  reviews      Review[]
+
+  @@index([city])
+  @@index([slug])
+}
+
+model HotelImage {
+  id       String @id @default(uuid())
+  hotelId  String
+  hotel    Hotel  @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  url      String
+  publicId String // Cloudinary public_id, for deletion
+  isCover  Boolean @default(false)
+  sortOrder Int    @default(0)
+
+  @@index([hotelId])
+}
+
+model Amenity {
+  id    String @id @default(uuid())
+  name  String @unique
+  icon  String? // icon key for frontend, e.g. "wifi", "pool"
+
+  hotels HotelAmenity[]
+  rooms  RoomAmenity[]
+}
+
+// Join tables (explicit, so we can add metadata later e.g. surcharge per amenity)
+model HotelAmenity {
+  hotelId   String
+  amenityId String
+  hotel     Hotel   @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  amenity   Amenity @relation(fields: [amenityId], references: [id], onDelete: Cascade)
+
+  @@id([hotelId, amenityId])
+}
+
+model RoomAmenity {
+  roomId    String
+  amenityId String
+  room      Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  amenity   Amenity @relation(fields: [amenityId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, amenityId])
+}
+
+model Room {
+  id          String     @id @default(uuid())
+  hotelId     String
+  hotel       Hotel      @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  roomNumber  String
+  roomType    String     // e.g. "Deluxe", "Suite", "Standard"
+  description String
+  capacity    Int
+  pricePerNight Decimal  @db.Decimal(10, 2)
+  status      RoomStatus @default(AVAILABLE)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  images      RoomImage[]
+  amenities   RoomAmenity[]
+  bookings    Booking[]
+  wishlist    Wishlist[]
+
+  @@unique([hotelId, roomNumber])
+  @@index([hotelId])
+  @@index([status])
+  @@index([pricePerNight])
+}
+
+model RoomImage {
+  id        String  @id @default(uuid())
+  roomId    String
+  room      Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  url       String
+  publicId  String
+  isCover   Boolean @default(false)
+  sortOrder Int     @default(0)
+
+  @@index([roomId])
+}
+
+// ----------------------------------------------------------------------------
+// BOOKINGS, PAYMENTS, INVOICES
+// ----------------------------------------------------------------------------
+
+model Booking {
+  id            String        @id @default(uuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roomId        String
+  room          Room          @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  checkIn       DateTime
+  checkOut      DateTime
+  guestsCount   Int           @default(1)
+  totalPrice    Decimal       @db.Decimal(10, 2)
+  status        BookingStatus @default(PENDING)
+  specialRequests String?
+  cancelledAt   DateTime?
+  cancelReason  String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  payments      Payment[]
+  invoice       Invoice?
+  review        Review?
+
+  // Prevent overlapping bookings for the same room at the DB level via
+  // application-level check (Postgres has no native date-range exclusion
+  // constraint through Prisma) — enforced in services/booking.service.js
+  @@index([roomId, checkIn, checkOut])
+  @@index([userId])
+  @@index([status])
+}
+
+model Payment {
+  id           String          @id @default(uuid())
+  bookingId    String
+  booking      Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  provider     PaymentProvider
+  providerRef  String          // external charge/transaction id
+  amount       Decimal         @db.Decimal(10, 2)
+  currency     String          @default("USD")
+  status       PaymentStatus   @default(PENDING)
+  paidAt       DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([bookingId])
+  @@index([providerRef])
+}
+
+model Invoice {
+  id            String   @id @default(uuid())
+  bookingId     String   @unique
+  booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  invoiceNumber String   @unique
+  subtotal      Decimal  @db.Decimal(10, 2)
+  tax           Decimal  @db.Decimal(10, 2) @default(0)
+  total         Decimal  @db.Decimal(10, 2)
+  issuedAt      DateTime @default(now())
+  pdfUrl        String?
+
+  @@index([invoiceNumber])
+}
+
+// ----------------------------------------------------------------------------
+// REVIEWS
+// ----------------------------------------------------------------------------
+
+model Review {
+  id        String       @id @default(uuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hotelId   String
+  hotel     Hotel        @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  bookingId String?      @unique // ties review to a completed stay, optional
+  booking   Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  rating    Int          // 1-5
+  comment   String
+  status    ReviewStatus @default(PENDING)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  images    ReviewImage[]
+
+  @@index([hotelId])
+  @@index([status])
+}
+
+model ReviewImage {
+  id       String @id @default(uuid())
+  reviewId String
+  review   Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  url      String
+  publicId String
+}
+
+// ----------------------------------------------------------------------------
+// WISHLIST, NOTIFICATIONS, AUDIT LOG
+// ----------------------------------------------------------------------------
+
+model Wishlist {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roomId    String
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, roomId])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String   // e.g. "BOOKING_CANCELLED", "ROOM_STATUS_CHANGED"
+  entity    String   // e.g. "Booking", "Room"
+  entityId  String
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([userId])
+}

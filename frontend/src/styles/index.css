@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+  /* Visible, on-brand keyboard focus everywhere — never remove outline
+     without replacing it. */
+  :focus-visible {
+    outline: 2px solid #B08D57;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /*
+   * Signature element: the "luggage tag" card.
+   * A die-cut notch (clip-path), a punched hole, and a dashed stitch
+   * border — the one recurring visual motif tying hotel/room cards back
+   * to the physical vernacular of travel (baggage tags, room-key fobs).
+   */
+  .tag-card {
+    position: relative;
+    background: #ECE7DC;
+    border: 1px solid rgba(18, 24, 27, 0.12);
+    clip-path: polygon(
+      0% 0%, 88% 0%, 100% 18%, 100% 100%, 0% 100%
+    );
+  }
+  .tag-card::before {
+    /* the punched hole */
+    content: "";
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    background: #ECE7DC;
+    box-shadow: inset 0 0 0 1.5px rgba(18, 24, 27, 0.35);
+  }
+  .tag-card::after {
+    /* the dashed stitch line, inset slightly from the card edge */
+    content: "";
+    position: absolute;
+    inset: 8px;
+    clip-path: polygon(
+      0% 0%, 86% 0%, 100% 20%, 100% 100%, 0% 100%
+    );
+    border: 1.5px dashed rgba(18, 24, 27, 0.18);
+    pointer-events: none;
+  }
+
+  .tag-card-dark {
+    background: #12181B;
+    border-color: rgba(236, 231, 220, 0.14);
+  }
+  .tag-card-dark::before {
+    background: #12181B;
+    box-shadow: inset 0 0 0 1.5px rgba(236, 231, 220, 0.35);
+  }
+  .tag-card-dark::after {
+    border-color: rgba(236, 231, 220, 0.16);
+  }
+}
